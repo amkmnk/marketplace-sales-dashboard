@@ -1,0 +1,9 @@
+credentials.json
+.streamlit/
+secrets_template.toml
+data/
+detail.csv
+dashboard_data.json
+Сводная_таблица.xlsx
+repo_deploy/
+__pycache__/
