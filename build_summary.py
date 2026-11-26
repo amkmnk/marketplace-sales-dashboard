@@ -6,7 +6,7 @@
 Запуск:
     python build_summary.py
 
-Вход:  файлы выгрузок Indeepa в папке data/ (PL_Ozon*.xlsx, PL_WB*.xlsx, PL_YM*.xlsx)
+Вход:  файлы выгрузок Indeepa в папке data/ (PL_Ozon*.xlsx, PL_WB*.xlsm, PL_YM*.xlsx)
 Выход: Сводная_таблица.xlsx  — листы «Детализация», «По юрлицам», «По маркетплейсам», «По артикулам»
        dashboard_data.json   — данные для интерактивного дашборда (index.html)
 
@@ -30,10 +30,15 @@ OUT_JSON = BASE / "dashboard_data.json"
 # Настройка источников: (шаблон имени файла, маркетплейс)
 # ---------------------------------------------------------------------------
 SOURCES = [
-    ("PL_Ozon*.xlsx", "Ozon"),
-    ("PL_WB*.xlsx", "Wildberries"),
-    ("PL_YM*.xlsx", "Яндекс Маркет"),
+    ("PL_Ozon*.xls*", "Ozon"),
+    ("PL_WB*.xls*", "Wildberries"),
+    ("PL_YM*.xls*", "Яндекс Маркет"),
 ]
+
+# Алиасы юрлиц: ЭкоТайм и Федоров — одно юрлицо, везде используем «Федоров»
+ENTITY_ALIASES = {"ЭкоТайм": "Федоров"}
+# Городские суффиксы в названиях кабинетов: 'Рудник Казань' -> 'Рудник'
+CITY_SUFFIXES = ("Казань", "Уфа")
 
 # Единая схема: целевая колонка -> английский ключ в исходном названии колонки
 COLUMN_MAP = {
@@ -151,6 +156,9 @@ def load_source(path: Path, marketplace: str) -> pd.DataFrame:
         if eng_key is None:
             continue
         src = find_column(raw, eng_key)
+        if src is None and target in ("Название", "Кабинет"):
+            # В новых выгрузках ЯМ колонки называются просто «Название» и «Кабинет»
+            src = next((c for c in raw.columns if str(c).strip() == target), None)
         if src is None:
             out[target] = np.nan
         elif target in SUM_COLS or target in (
@@ -161,7 +169,8 @@ def load_source(path: Path, marketplace: str) -> pd.DataFrame:
         else:
             out[target] = raw[src]
 
-    # Юрлицо из названия кабинета: 'Ozon Федоров' -> 'Федоров'
+    # Юрлицо из названия кабинета: 'Ozon Федоров' -> 'Федоров',
+    # 'Рудник Казань' -> 'Рудник', 'ЭкоТайм' -> 'Федоров' (алиасы)
     def extract_entity(cab):
         if pd.isna(cab):
             return "Не указано"
@@ -169,6 +178,10 @@ def load_source(path: Path, marketplace: str) -> pd.DataFrame:
         for prefix in ("Ozon", "Wildberries", "Яндекс Маркет", "ЯМ", "WB"):
             if name.lower().startswith(prefix.lower()):
                 name = name[len(prefix):].strip()
+        parts = name.split()
+        if len(parts) > 1 and parts[-1] in CITY_SUFFIXES:
+            name = " ".join(parts[:-1])
+        name = ENTITY_ALIASES.get(name, name)
         return name or "Не указано"
 
     out["Юрлицо"] = out["Кабинет"].apply(extract_entity)
