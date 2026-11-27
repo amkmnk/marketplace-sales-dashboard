@@ -41,6 +41,9 @@ def main():
 
     for name in SHEETS:
         df = pd.read_excel(SOURCE_XLSX, sheet_name=name)
+        for col in df.columns:  # даты -> строки ISO, иначе gspread их не сериализует
+            if pd.api.types.is_datetime64_any_dtype(df[col]):
+                df[col] = df[col].dt.strftime("%Y-%m-%d")
         df = df.astype(object).where(pd.notna(df), "")
         values = [list(df.columns)] + df.values.tolist()
 

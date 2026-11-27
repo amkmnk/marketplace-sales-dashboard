@@ -6,6 +6,9 @@
     pip install -r requirements.txt
     streamlit run dashboard.py
 
+Вход: логин admin, пароль sales2026 (меняется в Secrets:
+dashboard_login, dashboard_password).
+
 Данные: файл detail.csv (приоритетно) или «Сводная_таблица.xlsx» (лист «Детализация»)
 рядом с этим скриптом. Оба формируются скриптом build_summary.py из выгрузок
 Indeepa в папке data/.
@@ -17,6 +20,7 @@ Indeepa в папке data/.
 """
 
 from pathlib import Path
+import hmac
 
 import numpy as np
 import pandas as pd
@@ -60,7 +64,40 @@ def load_data() -> pd.DataFrame:
             df = pd.read_excel(DATA_FILE, sheet_name="Детализация")
     for col in SUM_COLS + ["Маржинальность, %", "ROI, %"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
+    for col in ("Начало периода", "Конец периода"):
+        if col in df.columns:
+            df[col] = pd.to_datetime(df[col], errors="coerce").dt.date
     return df
+
+
+def get_secrets() -> dict:
+    try:
+        return dict(st.secrets)
+    except Exception:
+        return {}
+
+
+def check_auth() -> bool:
+    """Простая общая авторизация. Логин/пароль по умолчанию admin / sales2026,
+    переопределяются в Secrets: dashboard_login, dashboard_password."""
+    if st.session_state.get("auth_ok"):
+        return True
+    secrets = get_secrets()
+    expected_login = str(secrets.get("dashboard_login", "admin"))
+    expected_password = str(secrets.get("dashboard_password", "sales2026"))
+
+    st.title("🔒 Продажи маркетплейсов — вход")
+    with st.form("login_form"):
+        login = st.text_input("Логин")
+        password = st.text_input("Пароль", type="password")
+        submitted = st.form_submit_button("Войти", width="stretch")
+    if submitted:
+        if hmac.compare_digest(login, expected_login) and hmac.compare_digest(password, expected_password):
+            st.session_state.auth_ok = True
+            st.rerun()
+        else:
+            st.error("Неверный логин или пароль")
+    return False
 
 
 def aggregate(df: pd.DataFrame, by: list) -> pd.DataFrame:
@@ -85,7 +122,7 @@ def compact(n) -> str:
     return f"{n:,.0f} ₽".replace(",", " ")
 
 
-FILTER_KEYS = ["f_period", "f_mp", "f_entity", "f_brand", "f_category", "f_index",
+FILTER_KEYS = ["f_dates", "f_mp", "f_entity", "f_brand", "f_category", "f_index",
                "f_q", "f_loss", "f_margin"]
 
 
@@ -95,6 +132,9 @@ def multiselect(label: str, df: pd.DataFrame, col: str, key: str):
 
 
 def main():
+    if not check_auth():
+        st.stop()
+
     st.title("📊 Продажи маркетплейсов")
     st.caption("Ozon · Wildberries · Яндекс Маркет — сводная по юрлицам и артикулам")
 
@@ -102,7 +142,19 @@ def main():
 
     # ------------------------------- Фильтры -------------------------------
     st.sidebar.header("Фильтры")
-    period = multiselect("Период", df, "Период", "f_period")
+    if st.sidebar.button("Выйти", key="logout"):
+        st.session_state.pop("auth_ok", None)
+        st.rerun()
+
+    date_range = None
+    if "Начало периода" in df.columns and df["Начало периода"].notna().any():
+        min_d = min(d for d in df["Начало периода"] if d is not None)
+        max_d = max(d for d in df["Конец периода"] if d is not None)
+        date_range = st.sidebar.date_input(
+            "Период по датам", value=(min_d, max_d),
+            min_value=min_d, max_value=max_d,
+            format="DD.MM.YYYY", key="f_dates",
+        )
     mp = multiselect("Маркетплейс", df, "Маркетплейс", "f_mp")
     entity = multiselect("Юрлицо", df, "Юрлицо", "f_entity")
     brand = multiselect("Бренд", df, "Бренд", "f_brand")
@@ -116,13 +168,18 @@ def main():
         value=(-100.0, 100.0), step=1.0, key="f_margin",
     )
     st.sidebar.caption(
-        "В выгрузках нет подневных дат: продажи свёрнуты за период файла. "
-        "Фильтр «Период» покажет динамику, когда добавятся выгрузки за другие месяцы."
+        "В выгрузках нет подневных дат: каждая строка относится к периоду файла "
+        "(например, сентябрь–октябрь). Фильтр по датам отбирает периоды, "
+        "пересекающиеся с выбранным диапазоном."
     )
 
     fdf = df.copy()
+    if date_range:
+        d0 = date_range[0]
+        d1 = date_range[-1]
+        fdf = fdf[(fdf["Начало периода"] <= d1) & (fdf["Конец периода"] >= d0)]
     for col, selected in [
-        ("Период", period), ("Маркетплейс", mp), ("Юрлицо", entity),
+        ("Маркетплейс", mp), ("Юрлицо", entity),
         ("Бренд", brand), ("Категория", category), ("Indeepa.Index", index),
     ]:
         if selected:
