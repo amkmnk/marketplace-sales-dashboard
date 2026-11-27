@@ -143,6 +143,28 @@ def period_from_filename(path: Path) -> str:
     return stem.replace("_", "–").replace("-", "–").capitalize()
 
 
+MONTHS_RU = {
+    "январь": 1, "февраль": 2, "март": 3, "апрель": 4, "май": 5, "июнь": 6,
+    "июль": 7, "август": 8, "сентябрь": 9, "октябрь": 10, "ноябрь": 11, "декабрь": 12,
+}
+
+
+def period_dates(path: Path, period: str):
+    """Даты начала/конца периода из его названия ('Сентябрь–октябрь').
+    Год выводится из даты изменения файла: месяц не может быть позже месяца выгрузки."""
+    import calendar
+    from datetime import date, datetime
+
+    months = [MONTHS_RU[m] for m in MONTHS_RU if m in period.lower()]
+    if not months:
+        return None, None
+    mtime = datetime.fromtimestamp(path.stat().st_mtime)
+    m_start, m_end = months[0], months[-1]
+    y_start = mtime.year if m_start <= mtime.month else mtime.year - 1
+    y_end = mtime.year if m_end <= mtime.month else mtime.year - 1
+    return date(y_start, m_start, 1), date(y_end, m_end, calendar.monthrange(y_end, m_end)[1])
+
+
 def load_source(path: Path, marketplace: str) -> pd.DataFrame:
     raw = pd.read_excel(path, sheet_name="Отчет")
     keys = dict(COLUMN_MAP)
@@ -150,6 +172,7 @@ def load_source(path: Path, marketplace: str) -> pd.DataFrame:
 
     out = pd.DataFrame(index=raw.index)
     out["Период"] = period_from_filename(path)
+    out["Начало периода"], out["Конец периода"] = period_dates(path, out["Период"].iloc[0])
     out["Маркетплейс"] = marketplace
 
     for target, eng_key in keys.items():
@@ -254,7 +277,7 @@ def main():
     print(f"[ok] Названия подтянуты по артикулам для {int(mask.sum())} строк WB")
 
     detail = detail[[
-        "Период", "Маркетплейс", "Юрлицо", "Кабинет", "Артикул МП", "SKU",
+        "Период", "Начало периода", "Конец периода", "Маркетплейс", "Юрлицо", "Кабинет", "Артикул МП", "SKU",
         "Название", "Бренд", "Категория", "Indeepa.Index",
         "Продажи, шт", "Продажи (GMV), ₽", "Продажи с СПП, ₽",
         "Расходы МП, ₽", "Расходы нераспределенные, ₽", "Операционные расходы, ₽",
